@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.MaktabAlKhat" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#B80D57</item>
+        <item name="android:navigationBarColor">#413C69</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

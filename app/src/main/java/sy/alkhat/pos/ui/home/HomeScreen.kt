@@ -19,6 +19,7 @@ fun HomeScreen(
     demo: Boolean,
     due: Long,
     onNew: () -> Unit,
+    onBalance: () -> Unit,
     onLog: () -> Unit,
     onCommission: () -> Unit,
     onSettings: () -> Unit,
@@ -37,6 +38,8 @@ fun HomeScreen(
         Text("عمولة مستحقة: $due ل.س", color = Plum)
         SectionGap()
         BigButton("عملية جديدة", onNew)
+        SectionGap()
+        BigButton("استعلام عن الرصيد", onBalance, container = Indigo)
         SectionGap()
         BigButton("السجل", onLog, container = Plum)
         SectionGap()

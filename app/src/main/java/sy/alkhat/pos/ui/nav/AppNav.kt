@@ -18,6 +18,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import sy.alkhat.pos.ui.AppViewModelFactory
+import sy.alkhat.pos.ui.balance.BalanceScreen
+import sy.alkhat.pos.ui.balance.BalanceViewModel
 import sy.alkhat.pos.ui.commission.CommissionScreen
 import sy.alkhat.pos.ui.commission.CommissionViewModel
 import sy.alkhat.pos.ui.home.HomeScreen
@@ -36,6 +38,7 @@ object Routes {
     const val HOME = "home"
     const val OP = "op"
     const val LOG = "log"
+    const val BAL = "bal"
     const val COMM = "comm"
     const val SET = "set"
 }
@@ -83,6 +86,15 @@ fun AppNav(factory: AppViewModelFactory, hasPhonePermission: Boolean) {
                     )
                     nav.navigate(Routes.OP)
                 },
+                onBalance = {
+                    permissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.CALL_PHONE,
+                            Manifest.permission.READ_PHONE_STATE,
+                        ),
+                    )
+                    nav.navigate(Routes.BAL)
+                },
                 onLog = { nav.navigate(Routes.LOG) },
                 onCommission = { nav.navigate(Routes.COMM) },
                 onSettings = { nav.navigate(Routes.SET) },
@@ -101,7 +113,7 @@ fun AppNav(factory: AppViewModelFactory, hasPhonePermission: Boolean) {
                 onService = vm::chooseService,
                 onAmount = vm::setAmount,
                 onPickCode = vm::pickCode,
-                onConfirm = { vm.goConfirm(settings?.codes.orEmpty()) },
+                onConfirm = { settings?.let { vm.goConfirm(it) } },
                 onBack = {
                     if (ui.step == sy.alkhat.pos.ui.operation.OpStep.NUMBER) {
                         vm.reset()
@@ -122,6 +134,17 @@ fun AppNav(factory: AppViewModelFactory, hasPhonePermission: Boolean) {
                         popUpTo(Routes.HOME)
                     }
                 },
+            )
+        }
+        composable(Routes.BAL) {
+            val vm: BalanceViewModel = viewModel(factory = factory)
+            val ui by vm.ui.collectAsStateWithLifecycle()
+            val settings by vm.settings.collectAsStateWithLifecycle()
+            BalanceScreen(
+                ui = ui,
+                demo = settings?.demoMode ?: true,
+                onQuery = { vm.query(it, hasPhonePermission) },
+                onBack = { nav.popBackStack() },
             )
         }
         composable(Routes.LOG) {
@@ -170,6 +193,8 @@ fun AppNav(factory: AppViewModelFactory, hasPhonePermission: Boolean) {
                 onMtn = vm::setMtnSub,
                 onTemplate = vm::setTemplate,
                 onEnabled = vm::setEnabled,
+                hasSecret = vm::hasSecret,
+                onSaveSecret = vm::saveSecret,
                 onBack = { nav.popBackStack() },
             )
         }

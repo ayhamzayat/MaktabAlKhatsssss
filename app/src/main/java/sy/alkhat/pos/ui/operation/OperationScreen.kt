@@ -18,9 +18,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import sy.alkhat.pos.data.local.AppSettings
 import sy.alkhat.pos.domain.CommissionCalc
+import sy.alkhat.pos.domain.Denominations
 import sy.alkhat.pos.domain.OperationStatus
 import sy.alkhat.pos.domain.ServiceType
 import sy.alkhat.pos.domain.UssdRenderer
+import sy.alkhat.pos.domain.UssdVars
 import sy.alkhat.pos.ui.components.BigButton
 import sy.alkhat.pos.ui.components.BigOutline
 import sy.alkhat.pos.ui.components.Hint
@@ -135,28 +137,48 @@ private fun AmountStep(
     onConfirm: () -> Unit,
     onBack: () -> Unit,
 ) {
-    ScreenTitle("المبلغ والكود")
+    val units = ui.service == ServiceType.UNITS
+    ScreenTitle(if (units) "فئة الوحدات" else "المبلغ")
     SectionGap()
-    Hint("الفئات للسرعة فقط. الأسعار الفعلية تحددها شركة الاتصالات.")
-    SectionGap()
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OperationViewModel.amountPresets.forEach { value ->
-            FilterChip(
-                selected = ui.amountText == value.toString(),
-                onClick = { onAmount(value.toString()) },
-                label = { Text("$value") },
-            )
+    if (units && ui.operator != null) {
+        Hint("اختر الفئة. الرقم المعروض هو الذي يُرسل بالكود.")
+        SectionGap()
+        val denoms = Denominations.of(ui.operator)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            denoms.forEach { d ->
+                FilterChip(
+                    selected = ui.amountText == d.face.toString(),
+                    onClick = { onAmount(d.face.toString()) },
+                    label = { Text(d.priceText) },
+                )
+            }
         }
+        denoms.firstOrNull { it.face.toString() == ui.amountText }?.let {
+            SectionGap()
+            Text("الفئة ${it.priceText} — السعر ${it.face}", color = Plum)
+        }
+    } else {
+        Hint("الأسعار الفعلية تحددها شركة الاتصالات.")
+        SectionGap()
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OperationViewModel.amountPresets.forEach { value ->
+                FilterChip(
+                    selected = ui.amountText == value.toString(),
+                    onClick = { onAmount(value.toString()) },
+                    label = { Text("$value") },
+                )
+            }
+        }
+        SectionGap()
+        OutlinedTextField(
+            value = ui.amountText,
+            onValueChange = onAmount,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("المبلغ (ل.س)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+        )
     }
-    SectionGap()
-    OutlinedTextField(
-        value = ui.amountText,
-        onValueChange = onAmount,
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text("المبلغ (ل.س)") },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        singleLine = true,
-    )
     val operator = ui.operator
     val service = ui.service
     if (operator != null && service != null) {
@@ -174,7 +196,7 @@ private fun AmountStep(
         }
     }
     SectionGap()
-    BigButton("مراجعة التأكيد", onConfirm, enabled = (ui.amountText.toLongOrNull() ?: 0) >= 50)
+    BigButton("مراجعة التأكيد", onConfirm, enabled = (ui.amountText.toLongOrNull() ?: 0) >= 1)
     SectionGap()
     BigOutline("رجوع", onBack)
 }
@@ -190,12 +212,25 @@ private fun ConfirmStep(
     val percent = settings?.commissionPercent ?: 2.0
     val commission = CommissionCalc.of(amount, percent)
     val code = settings?.codes.orEmpty().firstOrNull { it.id == ui.selectedCodeId }
-    val rendered = if (code != null) UssdRenderer.render(code.template, ui.phone, amount) else ""
+    val rendered = if (code != null) {
+        UssdRenderer.render(
+            code.template,
+            UssdVars(
+                number = ui.phone,
+                amount = amount,
+                category = if (ui.service == ServiceType.UNITS) amount else 0L,
+            ),
+            maskSecrets = true,
+        )
+    } else {
+        ""
+    }
     ScreenTitle("تأكيد العملية")
     SectionGap()
     Text("الرقم: ${ui.phone}")
     Text("الشركة: ${ui.operator?.arabicName}")
     Text("الخدمة: ${ui.service?.arabicName}")
+    Text("الشريحة: ${ui.simLabel ?: "غير محددة"}")
     Text("المبلغ: $amount ل.س")
     Text("العمولة $percent٪: $commission ل.س (تُدفع فوق المبلغ من رصيدك بعد النجاح)")
     Text("الكود: $rendered", color = Plum)

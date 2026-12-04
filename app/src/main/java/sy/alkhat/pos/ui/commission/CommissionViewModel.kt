@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import sy.alkhat.pos.data.local.AppDatabase
 import sy.alkhat.pos.data.local.CommissionBatchEntity
+import sy.alkhat.pos.data.local.SecretKind
+import sy.alkhat.pos.data.local.SecretStore
 import sy.alkhat.pos.data.local.SettingsStore
 import sy.alkhat.pos.data.telephony.SimRepository
 import sy.alkhat.pos.data.telephony.UssdExecutor
@@ -17,6 +19,7 @@ import sy.alkhat.pos.domain.PhoneValidator
 import sy.alkhat.pos.domain.ServiceType
 import sy.alkhat.pos.domain.UssdMode
 import sy.alkhat.pos.domain.UssdRenderer
+import sy.alkhat.pos.domain.UssdVars
 
 data class CommissionUi(
     val due: Long = 0,
@@ -31,6 +34,7 @@ class CommissionViewModel(
     settingsStore: SettingsStore,
     private val sims: SimRepository,
     private val ussd: UssdExecutor,
+    private val secrets: SecretStore,
 ) : ViewModel() {
 
     private val message = MutableStateFlow<String?>(null)
@@ -93,9 +97,20 @@ class CommissionViewModel(
                 message.value = "لا يوجد كود كاش لحساب العمولة"
                 return@launch
             }
+            val vars = UssdVars(
+                number = account,
+                amount = total,
+                pin = secrets.get(check.operator, SecretKind.PIN),
+                dist = secrets.get(check.operator, SecretKind.DIST),
+            )
+            val missing = UssdRenderer.missingSecrets(cashCode.template, vars)
+            if (missing.isNotEmpty()) {
+                message.value = "أدخل ${missing.joinToString(" و")} لـ ${check.operator.arabicName} من الإعدادات"
+                return@launch
+            }
             sending.value = true
-            val rendered = UssdRenderer.render(cashCode.template, account, total)
-            val outcome = ussd.execute(rendered, cashCode.mode, sim.subscriptionId)
+            val rendered = UssdRenderer.render(cashCode.template, vars, maskSecrets = true)
+            val outcome = ussd.execute(UssdRenderer.render(cashCode.template, vars), cashCode.mode, sim.subscriptionId)
             db.batches().insert(
                 CommissionBatchEntity(
                     createdAt = System.currentTimeMillis(),

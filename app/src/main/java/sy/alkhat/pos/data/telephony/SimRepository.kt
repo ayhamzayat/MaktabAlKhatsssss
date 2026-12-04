@@ -36,8 +36,8 @@ class SimRepository(private val context: Context) {
         val sims = listSims()
         val preferredId = if (operator == Operator.SYRIATEL) syriatelSubId else mtnSubId
         sims.firstOrNull { it.subscriptionId == preferredId }?.let { return it }
-        sims.firstOrNull { it.guessedOperator == operator.name }?.let { return it }
-        return sims.firstOrNull()
+        // لا نختار شريحة عشوائية: إرسال كود شركة من شريحة شركة أخرى خطأ مكلف.
+        return sims.firstOrNull { it.guessedOperator == operator.name }
     }
 
     private fun guess(carrier: String, mcc: String?, mnc: String?): String? {

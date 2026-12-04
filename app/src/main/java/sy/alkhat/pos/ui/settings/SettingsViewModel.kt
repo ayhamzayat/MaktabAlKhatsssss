@@ -8,13 +8,17 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import sy.alkhat.pos.data.local.AppSettings
+import sy.alkhat.pos.data.local.SecretKind
+import sy.alkhat.pos.data.local.SecretStore
 import sy.alkhat.pos.data.local.SettingsStore
+import sy.alkhat.pos.domain.Operator
 import sy.alkhat.pos.data.telephony.SimRepository
 import sy.alkhat.pos.data.telephony.SimSlot
 
 class SettingsViewModel(
     private val settings: SettingsStore,
     private val sims: SimRepository,
+    private val secrets: SecretStore,
 ) : ViewModel() {
 
     private val simList = MutableStateFlow(sims.listSims())
@@ -40,6 +44,9 @@ class SettingsViewModel(
     fun setMtnSub(id: Int) = viewModelScope.launch { settings.setMtnSub(id) }
     fun setTemplate(id: String, t: String) = viewModelScope.launch { settings.setCodeTemplate(id, t) }
     fun setEnabled(id: String, e: Boolean) = viewModelScope.launch { settings.setCodeEnabled(id, e) }
+
+    fun hasSecret(op: Operator, kind: SecretKind): Boolean = secrets.has(op, kind)
+    fun saveSecret(op: Operator, kind: SecretKind, value: String) = secrets.set(op, kind, value)
 
     fun currentSims(): List<SimSlot> = sims.listSims()
 }

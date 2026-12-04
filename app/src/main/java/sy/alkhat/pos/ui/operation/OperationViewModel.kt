@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import sy.alkhat.pos.data.local.AppDatabase
 import sy.alkhat.pos.data.local.OperationEntity
+import sy.alkhat.pos.data.local.SecretKind
+import sy.alkhat.pos.data.local.SecretStore
 import sy.alkhat.pos.data.local.SettingsStore
 import sy.alkhat.pos.data.telephony.SimRepository
 import sy.alkhat.pos.data.telephony.SimSlot
@@ -18,12 +20,14 @@ import sy.alkhat.pos.data.telephony.UssdExecutor
 import sy.alkhat.pos.data.telephony.UssdOutcome
 import sy.alkhat.pos.domain.CommissionCalc
 import sy.alkhat.pos.domain.CommissionState
+import sy.alkhat.pos.domain.Denominations
 import sy.alkhat.pos.domain.OperationStatus
 import sy.alkhat.pos.domain.Operator
 import sy.alkhat.pos.domain.PhoneValidator
 import sy.alkhat.pos.domain.ServiceType
 import sy.alkhat.pos.domain.UssdCode
 import sy.alkhat.pos.domain.UssdRenderer
+import sy.alkhat.pos.domain.UssdVars
 
 enum class OpStep { NUMBER, SERVICE, AMOUNT, CONFIRM, RESULT }
 
@@ -40,6 +44,7 @@ data class OperationUi(
     val status: OperationStatus? = null,
     val response: String = "",
     val notice: String? = null,
+    val simLabel: String? = null,
 )
 
 class OperationViewModel(
@@ -47,6 +52,7 @@ class OperationViewModel(
     settingsStore: SettingsStore,
     private val sims: SimRepository,
     private val ussd: UssdExecutor,
+    private val secrets: SecretStore,
 ) : ViewModel() {
 
     private val draft = MutableStateFlow(OperationUi())
@@ -77,7 +83,7 @@ class OperationViewModel(
     }
 
     fun chooseService(service: ServiceType) {
-        draft.update { it.copy(service = service, step = OpStep.AMOUNT, selectedCodeId = null) }
+        draft.update { it.copy(service = service, step = OpStep.AMOUNT, selectedCodeId = null, amountText = "", notice = null) }
     }
 
     fun setAmount(value: String) {
@@ -88,30 +94,58 @@ class OperationViewModel(
         draft.update { it.copy(selectedCodeId = id) }
     }
 
-    fun goConfirm(codes: List<UssdCode>) {
-        val amount = draft.value.amountText.toLongOrNull() ?: 0L
-        if (amount < 50) {
-            draft.update { it.copy(notice = "أقل مبلغ 50 ليرة") }
-            return
-        }
+    fun goConfirm(settings: sy.alkhat.pos.data.local.AppSettings) {
+        val codes = settings.codes
         val op = draft.value.operator ?: return
         val service = draft.value.service ?: return
-        val available = availableCodes(codes, op, service)
-        if (available.none { it.enabled && UssdRenderer.isConfigured(it.template) }) {
-            draft.update { it.copy(notice = "هذه الخدمة غير مفعّلة بعد. أضف الكود من الإعدادات.") }
+        val amount = draft.value.amountText.toLongOrNull() ?: 0L
+        if (service == ServiceType.UNITS) {
+            if (Denominations.of(op).none { it.face == amount }) {
+                draft.update { it.copy(notice = "اختر فئة من القائمة") }
+                return
+            }
+        } else if (amount < 1) {
+            draft.update { it.copy(notice = "أدخل مبلغاً صحيحاً") }
             return
         }
-        val chosen = available.firstOrNull { it.id == draft.value.selectedCodeId }
+        val available = availableCodes(codes, op, service)
+        val chosen = available.firstOrNull { it.id == draft.value.selectedCodeId && it.enabled && UssdRenderer.isConfigured(it.template) }
             ?: available.firstOrNull { it.isPrimary && it.enabled && UssdRenderer.isConfigured(it.template) }
             ?: available.firstOrNull { it.enabled && UssdRenderer.isConfigured(it.template) }
         if (chosen == null) {
-            draft.update { it.copy(notice = "لا يوجد كود جاهز لهذه الخدمة") }
+            draft.update { it.copy(notice = "هذه الخدمة غير مفعّلة بعد. أضف الكود من الإعدادات.") }
             return
         }
+        val sim = sims.pickSubscription(op, settings.syriatelSubId, settings.mtnSubId)
+        if (!settings.demoMode) {
+            if (sim == null) {
+                draft.update { it.copy(notice = "لم أجد شريحة ${op.arabicName}. اربطها من الإعدادات.") }
+                return
+            }
+            val missing = UssdRenderer.missingSecrets(chosen.template, secretVars(op))
+            if (missing.isNotEmpty()) {
+                draft.update { it.copy(notice = "أدخل ${missing.joinToString(" و")} لـ ${op.arabicName} من الإعدادات.") }
+                return
+            }
+        }
         draft.update {
-            it.copy(selectedCodeId = chosen.id, step = OpStep.CONFIRM, notice = null, amountText = amount.toString())
+            it.copy(
+                selectedCodeId = chosen.id,
+                step = OpStep.CONFIRM,
+                notice = null,
+                amountText = amount.toString(),
+                simLabel = sim?.displayName,
+            )
         }
     }
+
+    private fun secretVars(operator: Operator, number: String = "", amount: Long = 0, category: Long = 0) = UssdVars(
+        number = number,
+        amount = amount,
+        category = category,
+        pin = secrets.get(operator, SecretKind.PIN),
+        dist = secrets.get(operator, SecretKind.DIST),
+    )
 
     fun back() {
         draft.update {
@@ -154,7 +188,14 @@ class OperationViewModel(
         val service = ui.service ?: return
         val amount = ui.amountText.toLongOrNull() ?: return
         val code = settings.codes.firstOrNull { it.id == ui.selectedCodeId } ?: return
-        val rendered = UssdRenderer.render(code.template, ui.phone, amount)
+        val vars = secretVars(
+            operator,
+            number = ui.phone,
+            amount = amount,
+            category = if (service == ServiceType.UNITS) amount else 0L,
+        )
+        // النسخة المخفية هي الوحيدة التي تُعرض وتُحفظ في السجل.
+        val rendered = UssdRenderer.render(code.template, vars, maskSecrets = true)
         val commission = CommissionCalc.of(amount, settings.commissionPercent)
         val sim = sims.pickSubscription(operator, settings.syriatelSubId, settings.mtnSubId)
 
@@ -185,7 +226,12 @@ class OperationViewModel(
                 draft.update { it.copy(executing = false, notice = "لا توجد شريحة متاحة") }
                 return@launch
             }
-            val outcome = ussd.execute(rendered, code.mode, sim.subscriptionId)
+            val missing = UssdRenderer.missingSecrets(code.template, vars)
+            if (missing.isNotEmpty()) {
+                draft.update { it.copy(executing = false, notice = "أدخل ${missing.joinToString(" و")} من الإعدادات") }
+                return@launch
+            }
+            val outcome = ussd.execute(UssdRenderer.render(code.template, vars), code.mode, sim.subscriptionId)
             val (status, response, commissionState) = when (outcome) {
                 is UssdOutcome.DirectReply -> Triple(
                     OperationStatus.UNKNOWN,
